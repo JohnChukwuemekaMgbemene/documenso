@@ -1,12 +1,12 @@
+
 import type { SentMessageInfo, Transport } from 'nodemailer';
-import type { Address } from 'nodemailer/lib/mailer';
 import type MailMessage from 'nodemailer/lib/mailer/mail-message';
 
 import { normalizeMailHeaders } from './normalize-headers';
 
 const VERSION = '1.0.0';
 
-type NodeMailerAddress = string | Address | Array<string | Address> | undefined;
+type NodeMailerAddress = MailMessage['data']['to'];
 
 interface BrevoAddress {
   email: string;
@@ -45,22 +45,33 @@ export class BrevoTransport implements Transport<SentMessageInfo> {
     };
   }
 
-  public send(mail: MailMessage, callback: (_err: Error | null, _info: SentMessageInfo) => void) {
+  public send(mail: MailMessage, callback: (_err: Error | null, _info?: SentMessageInfo) => void) {
     if (!mail.data.to || !mail.data.from) {
-      return callback(new Error('Missing required fields "to" or "from"'), null);
+      return callback(new Error('Missing required fields "to" or "from"'));
     }
 
     const to = this.toBrevoAddresses(mail.data.to);
     const cc = this.toBrevoAddresses(mail.data.cc);
     const bcc = this.toBrevoAddresses(mail.data.bcc);
+
     const [from] = this.toBrevoAddresses(mail.data.from);
     const [replyTo] = this.toBrevoAddresses(mail.data.replyTo);
 
     if (!from) {
-      return callback(new Error('Missing required field "from"'), null);
+      return callback(new Error('Missing required field "from"'));
     }
 
-    const attachments = this.toBrevoAttachments(mail.data.attachments);
+    if (to.length === 0) {
+      return callback(new Error('Missing valid recipient address'));
+    }
+
+    let attachments: BrevoAttachment[] | undefined;
+
+    try {
+      attachments = this.toBrevoAttachments(mail.data.attachments);
+    } catch (err) {
+      return callback(err instanceof Error ? err : new Error(String(err)));
+    }
 
     fetch(this._options.endpoint, {
       method: 'POST',
@@ -75,7 +86,7 @@ export class BrevoTransport implements Transport<SentMessageInfo> {
         ...(cc.length > 0 ? { cc } : {}),
         ...(bcc.length > 0 ? { bcc } : {}),
         ...(replyTo ? { replyTo } : {}),
-        subject: mail.data.subject,
+        subject: mail.data.subject ?? '',
         htmlContent: mail.data.html?.toString('utf-8') ?? '',
         textContent: mail.data.text?.toString('utf-8') ?? '',
         headers: normalizeMailHeaders(mail.data.headers),
@@ -89,26 +100,29 @@ export class BrevoTransport implements Transport<SentMessageInfo> {
           return callback(null, {
             messageId: body.messageId ?? '',
             envelope: {
-              from: mail.data.from,
-              to: mail.data.to,
+              from: from.email,
+              to: to.map((address) => address.email),
             },
-            accepted: mail.data.to,
+            accepted: to.map((address) => address.email),
             rejected: [],
             pending: [],
           });
         }
 
-        const body = (await res.json().catch(() => null)) as { message?: string; code?: string } | null;
-        const message = body?.message ?? body?.code ?? `Brevo error: ${res.status}`;
+        const body = (await res.json().catch(() => null)) as
+          | { message?: string; code?: string }
+          | null;
 
-        return callback(new Error(message), null);
+        return callback(
+          new Error(body?.message ?? body?.code ?? `Brevo error: ${res.status}`),
+        );
       })
-      .catch((err) => {
-        return callback(err, null);
+      .catch((err: unknown) => {
+        return callback(err instanceof Error ? err : new Error(String(err)));
       });
   }
 
-  private toBrevoAddresses(address: NodeMailerAddress): Array<BrevoAddress> {
+  private toBrevoAddresses(address: NodeMailerAddress): BrevoAddress[] {
     if (!address) {
       return [];
     }
@@ -118,27 +132,28 @@ export class BrevoTransport implements Transport<SentMessageInfo> {
     }
 
     if (Array.isArray(address)) {
-      return address.map((value) => {
-        if (typeof value === 'string') {
-          return { email: value };
-        }
+      return address.flatMap((item) => this.toBrevoAddresses(item));
+    }
 
-        return {
-          email: value.address,
-          name: value.name,
-        };
-      });
+    if (address.group) {
+      return this.toBrevoAddresses(address.group);
+    }
+
+    if (!address.address) {
+      return [];
     }
 
     return [
       {
         email: address.address,
-        name: address.name,
+        ...(address.name ? { name: address.name } : {}),
       },
     ];
   }
 
-  private toBrevoAttachments(attachments: MailMessage['data']['attachments']): Array<BrevoAttachment> | undefined {
+  private toBrevoAttachments(
+    attachments: MailMessage['data']['attachments'],
+  ): BrevoAttachment[] | undefined {
     if (!attachments || attachments.length === 0) {
       return undefined;
     }
@@ -148,16 +163,19 @@ export class BrevoTransport implements Transport<SentMessageInfo> {
         throw new Error('Brevo transport only supports attachments with inline content');
       }
 
-      const content = this.toBase64Content(attachment.content);
-
       return {
-        name: typeof attachment.filename === 'string' && attachment.filename ? attachment.filename : 'attachment',
-        content,
+        name:
+          typeof attachment.filename === 'string' && attachment.filename
+            ? attachment.filename
+            : 'attachment',
+        content: this.toBase64Content(attachment.content),
       };
     });
   }
 
-  private toBase64Content(content: NonNullable<MailMessage['data']['attachments']>[number]['content']): string {
+  private toBase64Content(
+    content: NonNullable<MailMessage['data']['attachments']>[number]['content'],
+  ): string {
     if (typeof content === 'string') {
       return Buffer.from(content).toString('base64');
     }
@@ -174,6 +192,8 @@ export class BrevoTransport implements Transport<SentMessageInfo> {
       return Buffer.from(content).toString('base64');
     }
 
-    throw new Error('Brevo transport only supports string, Buffer, or binary attachment content');
+    throw new Error(
+      'Brevo transport only supports string, Buffer, or binary attachment content',
+    );
   }
 }
