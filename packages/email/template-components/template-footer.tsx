@@ -32,11 +32,7 @@ export const TemplateFooter = ({ isDocument = true, reportUrl }: TemplateFooterP
       {isDocument && !branding.brandingHidePoweredBy && (
         <Text className="my-4 text-base text-muted-foreground">
           <Trans>
-            This document was sent using{' '}
-            <Link className="text-primary" href="https://documen.so/mail-footer">
-              Documenso
-            </Link>
-            .
+            This document was sent by Firxttech Limited. using Documenso, an open source document signing platform.
           </Trans>
         </Text>
       )}

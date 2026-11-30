@@ -6893,7 +6893,7 @@ msgid "This document was created using a direct link."
 msgstr "Ky dokument është krijuar duke përdorur një lidhje të drejtpërdrejtë."
 
 #: packages/email/template-components/template-footer.tsx
-msgid "This document was sent using <0>Documenso.</0>"
+msgid "This document was sent by Firxttech Limited. using Documenso, an open source document signing platform."
 msgstr "Ky dokument është dërguar duke përdorur <0>Documenso.</0>"
 
 #: packages/email/template-components/template-document-rejection-confirmed.tsx
